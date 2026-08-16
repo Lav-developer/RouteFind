@@ -1,23 +1,12 @@
 {
   "name": "routefind",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "2.0.0",
+  "private": true,
+  "description": "RouteFind — smart Indian railway journey planner (fastest / safest / cheapest routing with transfer-risk scoring, station intelligence and natural-language search)",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "backend": "npm --prefix backend start",
+    "frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
-  "dependencies": {
-    "@supabase/supabase-js": "^2.112.3",
-    "cors": "^2.8.6",
-    "csv-parse": "^7.0.2",
-    "dotenv": "^17.4.2",
-    "express": "^5.2.1"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
-  }
+  "license": "ISC"
 }

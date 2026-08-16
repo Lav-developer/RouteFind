@@ -1,833 +1,583 @@
 import { useEffect, useRef, useState } from "react";
 import "./App.css";
 
-const API_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000";
+// Relative URL — proxied to the backend by Vite (see vite.config.js).
+const API_URL = import.meta.env.VITE_API_URL || "";
 
-function StationInput({
-  label,
-  value,
-  selectedStation,
-  onChange,
-  onSelect,
-  placeholder,
-}) {
+const PRIORITIES = [
+  { key: "fastest", label: "Fastest", icon: "⚡", hint: "Shortest total journey" },
+  { key: "safest", label: "Safest", icon: "🛡️", hint: "Lowest transfer risk" },
+  { key: "cheapest", label: "Cheapest", icon: "💰", hint: "Lowest estimated fare" },
+  { key: "leastTransfers", label: "Least Transfers", icon: "🔁", hint: "Fewest train changes" },
+];
+
+function fmtDuration(min) {
+  if (min == null) return "—";
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function fmtClock(t) {
+  return t ? String(t).slice(0, 5) : "—";
+}
+
+function safetyTone(score) {
+  if (score >= 80) return "great";
+  if (score >= 60) return "ok";
+  if (score >= 40) return "warn";
+  return "danger";
+}
+
+function sortRoutes(routes, priority) {
+  const cmp = {
+    fastest: (a, b) => a.totalDurationMinutes - b.totalDurationMinutes,
+    safest: (a, b) => b.safetyScore - a.safetyScore || a.totalDurationMinutes - b.totalDurationMinutes,
+    cheapest: (a, b) => a.costEstimate - b.costEstimate || a.totalDurationMinutes - b.totalDurationMinutes,
+    leastTransfers: (a, b) => a.changes - b.changes || a.totalDurationMinutes - b.totalDurationMinutes,
+  }[priority];
+  return [...routes].sort(cmp);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Station autocomplete                                                      */
+/* ------------------------------------------------------------------------ */
+
+function StationInput({ label, value, selectedStation, onChange, onSelect, placeholder }) {
   const [suggestions, setSuggestions] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-
+  const [show, setShow] = useState(false);
   const containerRef = useRef(null);
 
   useEffect(() => {
     const query = value.trim();
-
-    if (selectedStation && query === selectedStation.station_name) {
-      setSuggestions([]);
-      return;
-    }
-
-    if (query.length < 2) {
-      setSuggestions([]);
-      return;
-    }
+    if (selectedStation && query === selectedStation.station_name) return;
+    if (query.length < 2) return;
 
     const timer = setTimeout(async () => {
       try {
         setLoading(true);
-
-        const response = await fetch(
-          `${API_URL}/api/stations/search?q=${encodeURIComponent(query)}`
-        );
-
-        const result = await response.json();
-
+        const res = await fetch(`${API_URL}/api/stations/search?q=${encodeURIComponent(query)}`);
+        const result = await res.json();
         if (result.success) {
           setSuggestions(result.stations);
-          setShowSuggestions(true);
+          setShow(true);
         }
-      } catch (error) {
-        console.error("Station search failed:", error);
+      } catch (err) {
+        console.error("Station search failed:", err);
       } finally {
         setLoading(false);
       }
-    }, 300);
+    }, 250);
 
     return () => clearTimeout(timer);
   }, [value, selectedStation]);
 
   useEffect(() => {
-    function handleOutsideClick(event) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target)
-      ) {
-        setShowSuggestions(false);
-      }
+    function onDocClick(e) {
+      if (containerRef.current && !containerRef.current.contains(e.target)) setShow(false);
     }
-
-    document.addEventListener("mousedown", handleOutsideClick);
-
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
-  function handleInputChange(event) {
-    onChange(event.target.value);
-  }
-
-  function handleSelect(station) {
+  function pick(station) {
     onSelect(station);
     setSuggestions([]);
-    setShowSuggestions(false);
+    setShow(false);
   }
 
   return (
-    <div className="input-group station-input" ref={containerRef}>
+    <div className="station-input" ref={containerRef}>
       <label>{label}</label>
-
       <input
         type="text"
         placeholder={placeholder}
         value={value}
-        onChange={handleInputChange}
-        onFocus={() => {
-          if (suggestions.length > 0) {
-            setShowSuggestions(true);
-          }
+        onChange={(e) => {
+          onChange(e.target.value);
+          setSuggestions([]);
+          setShow(false);
         }}
+        onFocus={() => suggestions.length && setShow(true)}
         autoComplete="off"
       />
-
-      {loading && <div className="search-loading">Searching...</div>}
-
-      {showSuggestions && suggestions.length > 0 && (
+      {loading && <span className="search-loading">Searching…</span>}
+      {show && suggestions.length > 0 && (
         <div className="suggestions">
-          {suggestions.map((station) => (
-            <button
-              type="button"
-              className="suggestion"
-              key={station.station_code}
-              onClick={() => handleSelect(station)}
-            >
-              <div>
-                <strong>{station.station_name}</strong>
+          {suggestions.map((s) => (
+            <button type="button" className="suggestion" key={s.station_code} onClick={() => pick(s)}>
+              <div className="suggestion-main">
+                <strong>{s.station_name}</strong>
+                {s.renamed_from && <small>formerly {s.renamed_from}</small>}
               </div>
-
-              <span>{station.station_code}</span>
+              <span className="suggestion-code">{s.station_code}</span>
             </button>
           ))}
         </div>
       )}
+      {show && !loading && value.trim().length >= 2 && suggestions.length === 0 && (
+        <div className="no-results">No station found — try a name or old code</div>
+      )}
+    </div>
+  );
+}
 
-      {showSuggestions &&
-        !loading &&
-        value.trim().length >= 2 &&
-        suggestions.length === 0 && (
-          <div className="no-results">
-            No station found
-          </div>
+/* ------------------------------------------------------------------------ */
+/* Safety badge                                                              */
+/* ------------------------------------------------------------------------ */
+
+function SafetyBadge({ score }) {
+  const tone = safetyTone(score);
+  return (
+    <span className={`safety-badge ${tone}`} title="Transfer safety score">
+      🛡️ {score == null ? "—" : score}
+      <small>/100</small>
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* Route card                                                                */
+/* ------------------------------------------------------------------------ */
+
+function ConnectionBox({ connection }) {
+  const [open, setOpen] = useState(false);
+  const fb = connection.fallbacks || [];
+  return (
+    <div className={`connection-box ${connection.safetyTone}`}>
+      <div className="connection-box-row">
+        <span className="connection-emoji">⏳</span>
+        <div className="connection-box-info">
+          <strong>{connection.bufferMinutes} min connection</strong>
+          <small>
+            {connection.stationName} ·{" "}
+            <span className={`conn-label ${connection.safetyTone}`}>{connection.safetyLabel}</span>
+          </small>
+        </div>
+        {fb.length > 0 ? (
+          <button className="fallback-toggle" type="button" onClick={() => setOpen(!open)}>
+            {open ? "Hide backups" : `Missed it? ${fb.length} backup${fb.length > 1 ? "s" : ""}`}
+          </button>
+        ) : (
+          (connection.safetyTone === "warn" || connection.safetyTone === "danger") && (
+            <span className="no-backup">⚠️ no backup train</span>
+          )
         )}
+      </div>
+
+      {open && fb.length > 0 && (
+        <div className="fallback-list">
+          <p className="fallback-title">
+            ⚡ If you miss this connection, catch one of these instead:
+          </p>
+          {fb.map((f) => (
+            <div className="fallback-item" key={f.trainNumber}>
+              <strong>{f.trainNumber}</strong> {f.trainName}
+              <span className="fallback-times">
+                dep {fmtClock(f.departureTime)} → arr {fmtClock(f.arrivalTime)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function TrainCard({ train, fromStation, toStation }) {
-  const departure = train.departure?.slice(0, 5) || "--:--";
-  const arrival = train.arrival?.slice(0, 5) || "--:--";
-
-  const durationHours = Math.floor(
-    (train.journey_days * 24 * 60) / 60
-  );
-
-  return (
-    <div className="train-card">
-      <div className="train-header">
-        <div>
-          <span className="train-number">
-            {train.train_number}
-          </span>
-
-          <h3>{train.train_name}</h3>
-        </div>
-
-        <span className="direct-badge">
-          DIRECT
-        </span>
-      </div>
-
-      <div className="journey">
-        <div className="journey-point">
-          <strong>{departure}</strong>
-          <span>
-            {fromStation.station_code}
-          </span>
-          <small>
-            {fromStation.station_name}
-          </small>
-        </div>
-
-        <div className="journey-line">
-          <span>🚆</span>
-          <div></div>
-        </div>
-
-        <div className="journey-point destination">
-          <strong>{arrival}</strong>
-          <span>
-            {toStation.station_code}
-          </span>
-          <small>
-            {toStation.station_name}
-          </small>
-        </div>
-      </div>
-
-      <div className="train-footer">
-        <span>
-          ⏱ {train.total_time || `${durationHours}h`}
-        </span>
-
-        <span>
-          📍 {train.distance} km
-        </span>
-
-        <button className="view-button">
-          View Journey
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ConnectionCard({ route }) {
-  const firstLeg = route.legs[0];
-  const secondLeg = route.legs[1];
-
-  const hours = Math.floor(
-    route.total_duration_minutes / 60
-  );
-
-  const minutes =
-    route.total_duration_minutes % 60;
+function RouteCard({ route, best, onViewJourney }) {
+  if (!route || !Array.isArray(route.legs) || route.legs.length === 0) {
+    return null;
+  }
+  const legs = route.legs;
+  const isDirect = route.routeType === "direct" || legs.length === 1;
+  const days = route.arrivalDayOffset > 0 ? ` +${route.arrivalDayOffset}d` : "";
+  const why = Array.isArray(route.why) ? route.why : [];
 
   return (
-    <div className="connection-card">
+    <article className={`route-card ${best ? "best" : ""}`}>
+      {best && <div className="best-label">🏆 BEST {route.routeType === "direct" ? "DIRECT" : "CONNECTION"}</div>}
 
-      <div className="connection-header">
-
-        <div>
-          <span className="connection-label">
-            1 CHANGE
+      <header className="route-card-header">
+        <div className="route-title">
+          <span className={`route-type ${isDirect ? "direct" : ""}`}>
+            {isDirect ? "DIRECT" : `${route.changes} CHANGE${route.changes > 1 ? "S" : ""}`}
           </span>
-
           <h3>
-            {firstLeg.train_number}
-            {" → "}
-            {secondLeg.train_number}
+            {legs.map((l) => l.trainNumber).join(" → ")}
           </h3>
+          <span className="train-names">{legs.map((l) => l.trainName).join(" → ")}</span>
+        </div>
+        <div className="route-stats">
+          <SafetyBadge score={route.safetyScore} />
+          <div className="duration">
+            <strong>{fmtDuration(route.totalDurationMinutes)}</strong>
+            <span>total journey</span>
+          </div>
+          <div className="fare">
+            <strong>₹{route.costEstimate}</strong>
+            <span>est. fare</span>
+          </div>
+        </div>
+      </header>
+
+      <div className="route-timeline">
+        <div className="timeline-item">
+          <div className="timeline-dot start" />
+          <div className="timeline-text">
+            <strong>{fmtClock(route.departTime)}</strong>
+            <span>{route.fromCode}</span>
+            <small>{route.fromName}</small>
+          </div>
         </div>
 
-        <span className="change-badge">
-          🔄 1 Change
-        </span>
+        {legs.map((leg, i) => (
+          <div key={`${leg.trainNumber}-${i}`}>
+            <div className="timeline-line">
+              <span>🚆 {leg.trainNumber} · {leg.trainName}</span>
+              <em>{leg.distanceKm != null ? `${leg.distanceKm} km` : ""}</em>
+            </div>
 
+            {i < legs.length - 1 && (
+              <>
+                <div className="timeline-item">
+                  <div className="timeline-dot transfer" />
+                  <div className="timeline-text">
+                    <strong>{fmtClock(leg.arriveTime)}</strong>
+                    <span>{leg.toCode}</span>
+                    <small>{leg.toName}</small>
+                  </div>
+                </div>
+                {route.connections?.[i] && <ConnectionBox connection={route.connections[i]} />}
+              </>
+            )}
+          </div>
+        ))}
+
+        <div className="timeline-item">
+          <div className="timeline-dot end" />
+          <div className="timeline-text">
+            <strong>{fmtClock(route.arriveTime)}{days}</strong>
+            <span>{route.toCode}</span>
+            <small>{route.toName}</small>
+          </div>
+        </div>
       </div>
 
-      <div className="connection-route">
-
-        <div className="route-station">
-          <div className="station-dot start"></div>
-
-          <div>
-            <strong>{firstLeg.from}</strong>
-
-            <small>
-              Departure {firstLeg.departure?.slice(0, 5)}
-            </small>
-          </div>
-        </div>
-
-        <div className="route-line">
-          <span>
-            🚆 {firstLeg.train_number}
-          </span>
-        </div>
-
-        <div className="route-station">
-          <div className="station-dot"></div>
-
-          <div>
-            <strong>{route.interchange.station_code}</strong>
-
-            <small>
-              {route.interchange.station_name}
-            </small>
-          </div>
-        </div>
-
-        <div className="wait-time">
-          <span>⏳</span>
-
-          <div>
-            <strong>
-              {Math.floor(
-                route.waiting_minutes / 60
-              )}
-              h{" "}
-              {route.waiting_minutes % 60}
-              m
-            </strong>
-
-            <small>connection time</small>
-          </div>
-        </div>
-
-        <div className="route-line">
-          <span>
-            🚆 {secondLeg.train_number}
-          </span>
-        </div>
-
-        <div className="route-station">
-          <div className="station-dot end"></div>
-
-          <div>
-            <strong>{secondLeg.to}</strong>
-
-            <small>
-              Arrival {secondLeg.arrival?.slice(0, 5)}
-            </small>
-          </div>
-        </div>
-
-      </div>
-
-      <div className="connection-footer">
-
-        <span>
-          ⏱ {hours}h {minutes}m
-        </span>
-
-        <span>
-          🔄 1 change
-        </span>
-
-        <button className="view-button">
-          View Journey
-        </button>
-
-      </div>
-
-    </div>
-  );
-}
-
-function RouteCard({ route, best = false, onViewJourney }) {
-  const hours = Math.floor(route.total_duration_minutes / 60);
-  const minutes = route.total_duration_minutes % 60;
-
-  const isDirect = route.route_type === "direct";
-  const waitingHours = Math.floor((route.waiting_minutes || 0) / 60);
-  const waitingMinutes = (route.waiting_minutes || 0) % 60;
-
-  return (
-    <div className={`route-card ${best ? "best" : ""}`}>
-
-      {best && (
-        <div className="best-label">
-          🏆 BEST ROUTE
+      {why.length > 0 && (
+        <div className="route-why">
+          <div className="why-heading">💡 Why this route</div>
+          <ul>
+            {why.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
         </div>
       )}
 
-      {/* HEADER */}
-      <div className="route-card-header">
-        <div>
-          <span className="route-type">
-            {isDirect ? "DIRECT" : `${route.changes} CHANGE`}
-          </span>
-
-          <h3>{route.train1?.name}</h3>
-
-          <span className="train-number">
-            Train {route.train1?.number}
-          </span>
-        </div>
-
-        <div className="duration">
-          <strong>
-            {hours}h {minutes}m
-          </strong>
-
-          <span>total journey</span>
-        </div>
-      </div>
-
-      {/* TIMELINE */}
-      <div className="route-timeline">
-
-        {/* FROM */}
-        <div className="timeline-item">
-          <div className="timeline-dot start"></div>
-
-          <div>
-            <strong>
-              {route.departure?.slice(0, 5)}
-            </strong>
-
-            <span>
-              {route.from?.code}
-            </span>
-
-            <small>
-              {route.from?.name}
-            </small>
-          </div>
-        </div>
-
-        {/* FIRST TRAIN */}
-        <div className="timeline-line">
-          <span>
-            🚆 {route.train1?.number}
-          </span>
-        </div>
-
-        {/* TRANSFER */}
-        {!isDirect && route.interchange && (
-          <>
-            <div className="timeline-item">
-              <div className="timeline-dot"></div>
-
-              <div>
-                <strong>
-                  {route.interchange.arrival?.slice(0, 5)}
-                </strong>
-
-                <span>
-                  {route.interchange.code}
-                </span>
-
-                <small>
-                  {route.interchange.name}
-                </small>
-              </div>
-            </div>
-
-            <div className="connection-box">
-              <span>⏳</span>
-
-              <div>
-                <strong>
-                  {waitingHours > 0 && `${waitingHours}h `}
-                  {waitingMinutes}m
-                </strong>
-
-                <small>
-                  connection time
-                </small>
-              </div>
-            </div>
-
-            <div className="timeline-line">
-              <span>
-                🚆 {route.train2?.number}
-              </span>
-            </div>
-
-            {/* SECOND TRAIN NAME */}
-            <div className="second-train">
-              <strong>
-                {route.train2?.name}
-              </strong>
-
-              <small>
-                Train {route.train2?.number}
-              </small>
-            </div>
-          </>
-        )}
-
-        {/* TO */}
-        <div className="timeline-item">
-          <div className="timeline-dot end"></div>
-
-          <div>
-            <strong>
-              {route.arrival?.slice(0, 5)}
-            </strong>
-
-            <span>
-              {route.to?.code}
-            </span>
-
-            <small>
-              {route.to?.name}
-            </small>
-          </div>
-        </div>
-
-      </div>
-
-      {/* FOOTER */}
-      <div className="route-card-footer">
-
-        <span>
-          🔄 {route.changes} change
-          {route.changes !== 1 ? "s" : ""}
-        </span>
-
-        {route.waiting_minutes > 0 && (
-          <span>
-            ⏳ {waitingHours > 0 && `${waitingHours}h `}
-            {waitingMinutes}m wait
-          </span>
-        )}
-
-        <button
-          className="view-button"
-          type="button"
-          onClick={() => onViewJourney(route)}
-        >
-          View Journey
+      <footer className="route-card-footer">
+        <span>🔄 {route.changes} change{route.changes !== 1 ? "s" : ""}</span>
+        {route.waitingMinutes > 0 && <span>⏳ {fmtDuration(route.waitingMinutes)} waiting</span>}
+        <span>📏 {legs.reduce((s, l) => s + (l.distanceKm || 0), 0)} km</span>
+        <button className="view-button" type="button" onClick={() => onViewJourney(route)}>
+          View full journey
         </button>
-
-      </div>
-
-    </div>
+      </footer>
+    </article>
   );
 }
 
-function JourneyModal({ journey, onClose }) {
-  const route = journey.route;
+/* ------------------------------------------------------------------------ */
+/* Journey modal                                                             */
+/* ------------------------------------------------------------------------ */
 
-  const formatTime = (time) => {
-    if (!time) return "--";
-
-    return time.slice(0, 5);
-  };
-
-  const formatDay = (day) => {
-    if (!day) return "";
-
-    if (day === 1) return "Day 1";
-    if (day === 2) return "Day 2";
-    if (day === 3) return "Day 3";
-
-    return `Day ${day}`;
-  };
-
-  const renderStops = (stops) => {
-    return stops.map((stop, index) => {
-      const isFirst = index === 0;
-      const isLast = index === stops.length - 1;
-
-      return (
-        <div
-          className="journey-stop"
-          key={`${stop.train_number}-${stop.sequence}`}
-        >
-          <div className="journey-stop-marker">
-            <div
-              className={`journey-dot ${
-                isFirst
-                  ? "start"
-                  : isLast
-                  ? "end"
-                  : ""
-              }`}
-            />
-
-            {!isLast && (
-              <div className="journey-line" />
-            )}
-          </div>
-
-          <div className="journey-stop-content">
-            <div className="journey-stop-time">
-              {formatTime(
-                stop.departure || stop.arrival
-              )}
-            </div>
-
-            <div className="journey-stop-info">
-              <strong>
-                {stop.station_code}
-              </strong>
-
-              <span>
-                {stop.station_name}
-              </span>
-
-              <small>
-                {formatDay(stop.journey_day)}
-              </small>
-            </div>
-          </div>
-        </div>
-      );
-    });
-  };
+function JourneyModal({ journey, loading, onClose }) {
+  const formatDay = (d) => (d && d > 1 ? `Day ${d}` : "Day 1");
 
   return (
-    <div
-      className="journey-modal-overlay"
-      onClick={onClose}
-    >
-      <div
-        className="journey-modal"
-        onClick={(e) => e.stopPropagation()}
-      >
-
-        {/* HEADER */}
-
+    <div className="journey-modal-overlay" onClick={onClose}>
+      <div className="journey-modal" onClick={(e) => e.stopPropagation()}>
         <div className="journey-modal-header">
           <div>
-            <span className="journey-modal-label">
-              JOURNEY DETAILS
-            </span>
-
-            <h2>
-              {route.from?.code} → {route.to?.code}
-            </h2>
+            <span className="journey-modal-label">JOURNEY DETAILS</span>
+            <h2>{journey.route.fromCode} → {journey.route.toCode}</h2>
           </div>
-
-          <button
-            className="journey-close"
-            onClick={onClose}
-            type="button"
-          >
-            ×
-          </button>
+          <button className="journey-close" onClick={onClose} type="button">×</button>
         </div>
 
-        {/* FIRST TRAIN */}
+        <div className="journey-body">
+          {loading && <div className="journey-loading">Loading stops…</div>}
 
-        <div className="journey-train-section">
-
-          <div className="journey-train-header">
-            <div>
-              <span className="journey-train-number">
-                TRAIN {journey.train1}
-              </span>
-
-              <h3>
-                {route.train1?.name}
-              </h3>
-            </div>
-
-            <span className="journey-train-badge">
-              {journey.firstLeg.length} stops
-            </span>
-          </div>
-
-          <div className="journey-stops">
-            {renderStops(journey.firstLeg)}
-          </div>
-
-        </div>
-
-        {/* CONNECTION */}
-
-        {journey.secondLeg?.length > 0 && (
-          <div className="journey-transfer">
-
-            <div className="journey-transfer-icon">
-              ↻
-            </div>
-
-            <div>
-              <strong>
-                Change trains at{" "}
-                {route.interchange?.name}
-              </strong>
-
-              <span>
-                {route.interchange?.waiting_minutes} minutes
-                waiting time
-              </span>
-            </div>
-
-          </div>
-        )}
-
-        {/* SECOND TRAIN */}
-
-        {journey.secondLeg?.length > 0 && (
-          <div className="journey-train-section">
-
-            <div className="journey-train-header">
-              <div>
-                <span className="journey-train-number">
-                  TRAIN {journey.train2}
-                </span>
-
-                <h3>
-                  {route.train2?.name}
-                </h3>
+          {journey.legs.map((leg, li) => (
+            <div className="journey-train-section" key={li}>
+              <div className="journey-train-header">
+                <div>
+                  <span className="journey-train-number">TRAIN {leg.trainNumber}</span>
+                  <h3>{leg.trainName}</h3>
+                </div>
+                <span className="journey-train-badge">{leg.stops.length} stops</span>
               </div>
 
-              <span className="journey-train-badge">
-                {journey.secondLeg.length} stops
-              </span>
+              <div className="journey-stops">
+                {leg.stops.map((stop, i) => {
+                  const isFirst = i === 0;
+                  const isLast = i === leg.stops.length - 1;
+                  return (
+                    <div className="journey-stop" key={`${stop.station_code}-${i}`}>
+                      <div className="journey-stop-marker">
+                        <div className={`journey-dot ${isFirst ? "start" : isLast ? "end" : ""}`} />
+                        {!isLast && <div className="journey-line" />}
+                      </div>
+                      <div className="journey-stop-content">
+                        <div className="journey-stop-time">
+                          {fmtClock(isFirst ? stop.departure : stop.arrival)}
+                        </div>
+                        <div className="journey-stop-info">
+                          <strong>{stop.station_code}</strong>
+                          <span>{stop.station_name}</span>
+                          <small>{formatDay(stop.journey_day)}</small>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {li < journey.legs.length - 1 && journey.route.connections[li] && (
+                <div className="journey-transfer">
+                  <div className="journey-transfer-icon">↻</div>
+                  <div>
+                    <strong>Change trains at {journey.route.connections[li].stationName}</strong>
+                    <span>
+                      {journey.route.connections[li].bufferMinutes} min ·{" "}
+                      {journey.route.connections[li].safetyLabel}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
-
-            <div className="journey-stops">
-              {renderStops(journey.secondLeg)}
-            </div>
-
-          </div>
-        )}
-
+          ))}
+        </div>
       </div>
     </div>
   );
 }
 
-function App() {
-  const [routes, setRoutes] = useState([]);
-  const [searchPerformed, setSearchPerformed] = useState(false);
-  const [searchError, setSearchError] = useState("");
+/* ------------------------------------------------------------------------ */
+/* App                                                                       */
+/* ------------------------------------------------------------------------ */
+
+export default function App() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [priority, setPriority] = useState("fastest");
 
   const [fromStation, setFromStation] = useState(null);
   const [toStation, setToStation] = useState(null);
 
+  const [result, setResult] = useState(null);
   const [searching, setSearching] = useState(false);
+  const [error, setError] = useState("");
+
+  const [nlQuery, setNlQuery] = useState("");
+  const [nlBusy, setNlBusy] = useState(false);
+  const [nlNote, setNlNote] = useState("");
+
   const [journey, setJourney] = useState(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
+  const [dataset, setDataset] = useState(null);
 
-  function handleFromChange(value) {
-    setFrom(value);
-    setFromStation(null);
-  }
+  useEffect(() => {
+    fetch(`${API_URL}/api/meta`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) setDataset(d.dataset || null);
+      })
+      .catch(() => {});
+  }, []);
 
-  function handleToChange(value) {
-    setTo(value);
-    setToStation(null);
-  }
+  const sortedRoutes = result
+    ? sortRoutes(result.routes, priority)
+    : [];
 
   function swapStations() {
-    const oldFrom = from;
-    const oldFromStation = fromStation;
-
     setFrom(to);
+    setTo(from);
     setFromStation(toStation);
+    setToStation(fromStation);
+  }
 
-    setTo(oldFrom);
-    setToStation(oldFromStation);
+  async function runSearch(params) {
+    const fromCode = params.fromCode ?? fromStation?.station_code;
+    const toCode = params.toCode ?? toStation?.station_code;
+    const travelDate = params.date ?? date;
+    const usePriority = params.priority ?? priority;
+
+    if (!fromCode || !toCode) {
+      setError("Please select both departure and destination stations.");
+      return;
+    }
+    if (!travelDate) {
+      setError("Please select a date.");
+      return;
+    }
+    if (fromCode === toCode) {
+      setError("Departure and destination cannot be the same.");
+      return;
+    }
+
+    setSearching(true);
+    setError("");
+    setResult(null);
+
+    try {
+      const q = new URLSearchParams({
+        from: fromCode,
+        to: toCode,
+        date: travelDate,
+        priority: usePriority,
+        maxChanges: 2,
+      });
+      const res = await fetch(`${API_URL}/api/routes?${q.toString()}`);
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || data.error || "Search failed");
+      // Diagnostics — check the browser console (F12 → Console) if cards look empty.
+      console.log("[RouteFind] result:", data);
+      if (data.routes && data.routes.length) {
+        console.log("[RouteFind] first route legs:", data.routes[0].legs);
+      }
+      setResult(data);
+    } catch (err) {
+      console.error(err);
+      setError(err.message || "Unable to search routes. Please try again.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function handleNlSearch() {
+    if (!nlQuery.trim()) return;
+    setNlBusy(true);
+    setNlNote("");
+    try {
+      const res = await fetch(`${API_URL}/api/nl-search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: nlQuery }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || "Couldn't understand that");
+
+      const p = data.parsed;
+      const msgs = [];
+      if (p.from) {
+        const st = await resolveToStation(p.from);
+        if (st) {
+          setFromStation(st);
+          setFrom(st.station_name);
+        }
+      }
+      if (p.to) {
+        const st = await resolveToStation(p.to);
+        if (st) {
+          setToStation(st);
+          setTo(st.station_name);
+        }
+      }
+      if (p.date) setDate(p.date);
+      if (p.priority) setPriority(p.priority);
+
+      if (!p.from && !p.to) msgs.push("I couldn't identify the stations — please type them below.");
+      else if (!p.from) msgs.push("Where are you starting from?");
+      else if (!p.to) msgs.push("Where are you heading?");
+
+      setNlNote(
+        msgs.length
+          ? msgs.join(" ")
+          : `Got it${p.arriveBy ? ` · arrive by ${p.arriveBy}` : ""}${p.maxChanges != null ? ` · max ${p.maxChanges} change${p.maxChanges === 1 ? "" : "s"}` : ""}. Running your search…`
+      );
+
+      // auto-run when we have both endpoints
+      if (data.parsed.from && data.parsed.to) {
+        const fromSt = await resolveToStation(data.parsed.from);
+        const toSt = await resolveToStation(data.parsed.to);
+        if (fromSt && toSt) {
+          const searchDate = data.parsed.date || date;
+          await runSearch({
+            fromCode: fromSt.station_code,
+            toCode: toSt.station_code,
+            date: searchDate,
+            priority: data.parsed.priority || priority,
+          });
+        }
+      }
+    } catch (err) {
+      console.error(err);
+      setNlNote(err.message || "Sorry, I couldn't understand that.");
+    } finally {
+      setNlBusy(false);
+    }
+  }
+
+  async function resolveToStation(code) {
+    try {
+      const res = await fetch(`${API_URL}/api/stations/${encodeURIComponent(code)}`);
+      const data = await res.json();
+      if (!data.success || !data.station) return null;
+      const s = data.station;
+      // normalize to the autocomplete shape
+      return {
+        station_code: s.code,
+        station_name: s.name,
+        city: s.city,
+        state: s.state,
+        renamed_from: s.renamed_from,
+        old_codes: s.old_codes,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async function handleViewJourney(route) {
-  try {
     setJourneyLoading(true);
-
-    const params = new URLSearchParams({
-      train1: route.train1.number,
-      from: route.from.code,
-      to: route.to.code,
-    });
-
-    if (route.train2?.number) {
-      params.set("train2", route.train2.number);
-    }
-
-    if (route.interchange?.code) {
-      params.set("interchange", route.interchange.code);
-    }
-
-    const response = await fetch(
-      `${API_URL}/api/journey?${params.toString()}`
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.message || "Failed to load journey"
+    setJourney({ route, legs: [] });
+    try {
+      const legs = await Promise.all(
+        route.legs.map(async (leg) => {
+          const q = new URLSearchParams({
+            train: leg.trainNumber,
+            from: leg.fromCode,
+            to: leg.toCode,
+          });
+          const res = await fetch(`${API_URL}/api/journey?${q.toString()}`);
+          const data = await res.json();
+          return { trainNumber: leg.trainNumber, trainName: data.train_name, stops: data.stops || [] };
+        })
       );
+      setJourney({ route, legs });
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setJourneyLoading(false);
     }
-
-    setJourney({
-      ...result,
-      route,
-    });
-
-  } catch (error) {
-    console.error("Journey loading failed:", error);
-    alert(error.message || "Failed to load journey");
-  } finally {
-    setJourneyLoading(false);
-  }
-}
-
-  async function handleSearch() {
-  if (!fromStation || !toStation) {
-    alert("Please select both departure and destination stations.");
-    return;
-  }
-  if (!date) {
-    alert("Please select a date.");
-    return;
   }
 
+  const comparison = result?.comparison;
+  const alternatives = result?.alternativeOrigins?.filter((a) => a.directTrains > 0) || [];
 
-  if (fromStation.station_code === toStation.station_code) {
-    alert("Departure and destination cannot be the same.");
-    return;
-  }
-
-  try {
-    setSearching(true);
-    setSearchError("");
-    setSearchPerformed(false);
-    setRoutes([]);
-
-    const fromCode = fromStation.station_code;
-    const toCode = toStation.station_code;
-
-    const response = await fetch(
-      `${API_URL}/api/routes?from=${encodeURIComponent(
-        fromCode
-      )}&to=${encodeURIComponent(
-        toCode
-      )}&date=${encodeURIComponent(date)}`
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.error || "Route search failed"
-      );
-    }
-
-    console.log("RouteFind result:", result);
-
-    setRoutes(result.routes || []);
-    setSearchPerformed(true);
-
-  } catch (error) {
-    console.error("Route search failed:", error);
-
-    setSearchError(
-      error.message ||
-        "Unable to search routes. Please try again."
-    );
-  } finally {
-    setSearching(false);
-  }
-}
   return (
     <div className="app">
       <header className="navbar">
-        <div className="logo">
-          🚆 <span>RouteFind</span>
-        </div>
-
+        <div className="logo">🚆 <span>RouteFind</span></div>
         <nav>
           <a href="#search">Search</a>
+          <a href="#results">Results</a>
           <a href="#about">About</a>
         </nav>
       </header>
@@ -836,195 +586,236 @@ function App() {
         <section className="hero" id="search">
           <div className="hero-content">
             <p className="eyebrow">SMART TRAIN ROUTES</p>
-
             <h1>
               Find the best way
               <br />
               <span>to your destination.</span>
             </h1>
-
             <p className="subtitle">
-              Search direct trains or discover better routes with
-              convenient connections.
+              Compare the fastest, safest and cheapest train routes — with smart
+              transfers, transfer-risk scores and alternative stations.
             </p>
+
+            <div className="nl-box">
+              <div className="nl-input-wrap">
+                <span className="nl-icon">🤖</span>
+                <input
+                  type="text"
+                  placeholder='Try: "reach Bangalore before 8 AM with max 1 change"'
+                  value={nlQuery}
+                  onChange={(e) => setNlQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleNlSearch()}
+                />
+                <button className="nl-button" onClick={handleNlSearch} disabled={nlBusy}>
+                  {nlBusy ? "Thinking…" : "Ask"}
+                </button>
+              </div>
+              {nlNote && <p className="nl-note">{nlNote}</p>}
+            </div>
 
             <div className="search-card">
               <StationInput
                 label="FROM"
                 value={from}
                 selectedStation={fromStation}
-                onChange={handleFromChange}
-                onSelect={(station) => {
-                  setFromStation(station);
-                  setFrom(station.station_name);
+                onChange={(v) => {
+                  setFrom(v);
+                  setFromStation(null);
+                }}
+                onSelect={(s) => {
+                  setFromStation(s);
+                  setFrom(s.station_name);
                 }}
                 placeholder="Departure station"
               />
 
-              <button
-                className="swap-button"
-                onClick={swapStations}
-                title="Swap stations"
-                type="button"
-              >
-                ⇅
-              </button>
+              <button className="swap-button" onClick={swapStations} title="Swap stations" type="button">⇅</button>
 
               <StationInput
                 label="TO"
                 value={to}
                 selectedStation={toStation}
-                onChange={handleToChange}
-                onSelect={(station) => {
-                  setToStation(station);
-                  setTo(station.station_name);
+                onChange={(v) => {
+                  setTo(v);
+                  setToStation(null);
+                }}
+                onSelect={(s) => {
+                  setToStation(s);
+                  setTo(s.station_name);
                 }}
                 placeholder="Destination station"
               />
 
-              <div className="input-group date-input">
+              <div className="field date-field">
                 <label>DATE</label>
-
                 <input
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  min={new Date().toISOString().split("T")[0]}
+                  min={new Date().toISOString().slice(0, 10)}
                 />
               </div>
 
-              <button
-                className="search-button"
-                onClick={handleSearch}
-                disabled={searching}
-                type="button"
-              >
-                {searching ? "Searching..." : "Find Routes"}
+              <button className="search-button" onClick={() => runSearch({})} disabled={searching} type="button">
+                {searching ? "Searching…" : "Find Routes"}
               </button>
+            </div>
+
+            <div className="priority-row">
+              <span className="priority-label">Optimise for</span>
+              {PRIORITIES.map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  className={`priority-pill ${priority === p.key ? "active" : ""}`}
+                  onClick={() => setPriority(p.key)}
+                >
+                  {p.icon} {p.label}
+                </button>
+              ))}
             </div>
           </div>
         </section>
 
-        {searchPerformed && (
-  <section className="results-section">
+        {result && (
+          <section className="results-section" id="results">
+            <div className="results-container">
+              <div className="results-header">
+                <div>
+                  <p className="results-eyebrow">ROUTE RESULTS</p>
+                  <h2>
+                    {result.from?.name || fromStation?.station_name}
+                    <span> → </span>
+                    {result.to?.name || toStation?.station_name}
+                  </h2>
+                  <p className="results-meta">
+                    {result.day}, {result.date} · {result.count} route{result.count !== 1 ? "s" : ""}
+                  </p>
+                </div>
+                {dataset && (
+                  <span
+                    className={`dataset-badge ${dataset.source === "supabase" ? "live" : ""}`}
+                    title={
+                      dataset.source === "supabase"
+                        ? `${dataset.stationCount} stations, ${dataset.trainCount} trains from Supabase`
+                        : "Running on the embedded sample dataset — add SUPABASE_URL to backend/.env for live data"
+                    }
+                  >
+                    {dataset.source === "supabase" ? "● LIVE · Supabase" : "○ Sample data"}
+                  </span>
+                )}
+              </div>
 
-    <div className="results-container">
+              {comparison && (
+                <div className="comparison">
+                  {Object.entries(comparison).map(([key, c]) =>
+                    c ? (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`comparison-tile ${priority === key ? "active" : ""}`}
+                        onClick={() => setPriority(key)}
+                      >
+                        <span className="cmp-icon">{c.icon}</span>
+                        <div className="cmp-body">
+                          <strong>{c.label}</strong>
+                          <span>
+                            {fmtClock(c.departTime)} → {fmtClock(c.arriveTime)} · {fmtDuration(c.durationMinutes)}
+                          </span>
+                          <small>
+                            ₹{c.costEstimate} · 🛡️ {c.safetyScore} · 🔁 {c.changes} change{c.changes !== 1 ? "s" : ""}
+                          </small>
+                        </div>
+                      </button>
+                    ) : null
+                  )}
+                </div>
+              )}
 
-      <div className="results-header">
+              {alternatives.length > 0 && (
+                <div className="alternatives-note">
+                  <span className="alt-icon">🚉</span>
+                  <p>
+                    No great train from <strong>{result.from.code}</strong>? Nearby stations with direct service:
+                  </p>
+                  <div className="alt-chips">
+                    {alternatives.map((a) => (
+                      <button
+                        key={a.code}
+                        type="button"
+                        className="alt-chip"
+                        onClick={async () => {
+                          const st = await resolveToStation(a.code);
+                          if (st) {
+                            setFromStation(st);
+                            setFrom(st.station_name);
+                            runSearch({ fromCode: st.station_code });
+                          }
+                        }}
+                      >
+                        {a.code} <small>{a.distanceKm} km · {a.directTrains} direct</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-        <div>
-          <p className="results-eyebrow">
-            ROUTE RESULTS
-          </p>
+              {error && <div className="error-message">{error}</div>}
 
-          <h2>
-            {fromStation.station_name}
-            <span> → </span>
-            {toStation.station_name}
-          </h2>
-        </div>
+              {sortedRoutes.length === 0 && !error && (
+                <div className="empty-results">
+                  <div className="empty-icon">🚆</div>
+                  <h3>No routes found</h3>
+                  <p>We couldn't find a route between these stations on this date. Try a nearby station or a different date.</p>
+                </div>
+              )}
 
-        <div className="result-count">
-          {routes.length} routes
-        </div>
+              {sortedRoutes.length === 0 && result.routes?.length > 0 && (
+                <pre className="debug-raw">
+                  {JSON.stringify(result.routes.slice(0, 2), null, 2)}
+                </pre>
+              )}
 
-      </div>
-
-
-      {searchError && (
-        <div className="error-message">
-          {searchError}
-        </div>
-      )}
-
-
-      {!searchError && routes.length === 0 && (
-        <div className="empty-results">
-
-          <div className="empty-icon">
-            🚆
-          </div>
-
-          <h3>
-            No routes found
-          </h3>
-
-          <p>
-            We couldn't find a route between
-            these stations.
-          </p>
-
-        </div>
-      )}
-
-
-      {routes.length > 0 && (
-
-        <div className="route-results">
-
-          {routes.map((route, index) => (
-
-            <RouteCard
-              key={`${route.train1?.number}-${route.train2?.number || "direct"}-${index}`}
-              route={route}
-              best={index === 0}
-              onViewJourney={handleViewJourney}
-            />
-
-          ))}
-
-        </div>
-
-      )}
-
-    </div>
-
-  </section>
-)}
+              <div className="route-results">
+                {sortedRoutes.map((route, i) => (
+                  <RouteCard
+                    key={i}
+                    route={route}
+                    best={i === 0}
+                    onViewJourney={handleViewJourney}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         <section className="features">
           <div className="feature">
-            <div className="feature-icon">🚆</div>
-            <h3>Direct Trains</h3>
-            <p>
-              Find trains that take you directly to your destination.
-            </p>
+            <div className="feature-icon">🛡️</div>
+            <h3>Transfer safety score</h3>
+            <p>Every connection is graded by buffer time and train punctuality — so you know if a change is risky.</p>
           </div>
-
           <div className="feature">
-            <div className="feature-icon">🔄</div>
-            <h3>Smart Connections</h3>
-            <p>
-              Discover routes with carefully calculated train
-              connections.
-            </p>
+            <div className="feature-icon">🚉</div>
+            <h3>Station intelligence</h3>
+            <p>Handles old codes, renamed stations and suggests nearby terminals when a route is weak.</p>
           </div>
-
           <div className="feature">
-            <div className="feature-icon">⚡</div>
-            <h3>Best Routes</h3>
-            <p>
-              Compare journey time, waiting time and number of
-              changes.
-            </p>
+            <div className="feature-icon">🤖</div>
+            <h3>Natural-language search</h3>
+            <p>“Reach Bangalore before 8 AM with max 1 change” — RouteFind understands plain English.</p>
           </div>
         </section>
       </main>
 
       {journey && (
-      <JourneyModal
-        journey={journey}
-        onClose={() => setJourney(null)}
-      />
-    )}
+        <JourneyModal journey={journey} loading={journeyLoading} onClose={() => setJourney(null)} />
+      )}
 
       <footer id="about">
-        <p>
-          © 2026 RouteFind · Smarter railway journey planning
-        </p>
+        <p>© 2026 RouteFind · Smarter railway journey planning</p>
       </footer>
     </div>
   );
 }
-
-export default App;
