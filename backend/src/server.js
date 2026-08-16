@@ -151,6 +151,20 @@ app.get("/api/routes", (req, res) => {
       arriveBy: arriveBy || undefined,
     });
 
+    // Diagnostics: log the shape of the first route so data-shape issues in
+    // the UI are quick to diagnose.
+    if (result.routes && result.routes.length) {
+      const r0 = result.routes[0];
+      const l0 = r0.legs && r0.legs[0];
+      console.log(
+        `[routes] ${fromStation.code}->${toStation.code} count=${result.count} | ` +
+          `route keys=${Object.keys(r0).join(",")} | ` +
+          `leg0=${JSON.stringify(l0 && { trainNumber: l0.trainNumber, trainName: l0.trainName, fromCode: l0.fromCode, toCode: l0.toCode, departTime: l0.departTime, arriveTime: l0.arriveTime, distanceKm: l0.distanceKm })}`
+      );
+    } else {
+      console.log(`[routes] ${fromStation.code}->${toStation.code} count=0`);
+    }
+
     res.json({ success: true, ...result });
   } catch (error) {
     console.error("Route API error:", error);

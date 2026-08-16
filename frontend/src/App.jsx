@@ -446,6 +446,11 @@ export default function App() {
       const res = await fetch(`${API_URL}/api/routes?${q.toString()}`);
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.message || data.error || "Search failed");
+      // Diagnostics — check the browser console (F12 → Console) if cards look empty.
+      console.log("[RouteFind] result:", data);
+      if (data.routes && data.routes.length) {
+        console.log("[RouteFind] first route legs:", data.routes[0].legs);
+      }
       setResult(data);
     } catch (err) {
       console.error(err);
@@ -763,6 +768,12 @@ export default function App() {
                   <h3>No routes found</h3>
                   <p>We couldn't find a route between these stations on this date. Try a nearby station or a different date.</p>
                 </div>
+              )}
+
+              {sortedRoutes.length === 0 && result.routes?.length > 0 && (
+                <pre className="debug-raw">
+                  {JSON.stringify(result.routes.slice(0, 2), null, 2)}
+                </pre>
               )}
 
               <div className="route-results">
