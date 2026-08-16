@@ -20,6 +20,8 @@ const { stations: STATIC_STATIONS, trains: STATIC_TRAINS, schedule: STATIC_SCHED
 const MIN_CONNECTION_MINUTES = 20; // hard floor for a legal transfer
 const MAX_CONNECTION_MINUTES = 12 * 60; // ignore absurd overnight/multi-day waits
 const MAX_RESULTS = 40; // routes returned per search
+const MAX_ROUTES = 3000; // hard cap on candidate routes collected (keeps pruning O(n^2) bounded)
+const MAX_STATES = 250000; // hard cap on BFS states explored (keeps real-world data responsive)
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 // The active dataset. Starts as the embedded sample; `setDataset()` swaps it
@@ -124,8 +126,12 @@ function normalize(str) {
 
 function toMinutes(time) {
   if (!time) return null;
-  const [h, m] = time.split(":").map(Number);
-  return h * 60 + m;
+  const m = String(time).match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
 }
 
 function weekdayOf(dateStr) {
@@ -269,8 +275,11 @@ function findRoutes(fromCode, toCode, travelDate, options = {}) {
     const stops = schedule[train.number];
     const a = stops[fromIdx];
     const b = stops[toIdx];
-    const travelMin =
-      (b.day - a.day) * 1440 + (toMinutes(b.arr) - toMinutes(a.dep));
+    const arrMin = toMinutes(b.arr);
+    const depMin = toMinutes(a.dep);
+    if (arrMin == null || depMin == null) return null; // malformed time -> skip
+    const travelMin = (b.day - a.day) * 1440 + (arrMin - depMin);
+    if (travelMin < 0) return null; // data ordering error -> skip
     const arrive = new Date(departDate.getTime() + travelMin * 60000);
     const distanceKm = b.km - a.km;
     return {
@@ -292,17 +301,24 @@ function findRoutes(fromCode, toCode, travelDate, options = {}) {
   };
 
   // BFS over (station, arrivalDate, legs). Each state expands to any train that
-  // departs that station after the previous arrival + minConnection.
+  // departs that station after the previous arrival + minConnection. Bounded so
+  // a full national timetable stays responsive.
   const startState = { station: fromCode, time: travelDateMidnight, legs: [] };
   const queue = [startState];
+  let statesExplored = 0;
 
   while (queue.length) {
     const state = queue.shift();
+    statesExplored++;
+    if (statesExplored > MAX_STATES) break;
+
     const usedTrains = new Set(state.legs.map((l) => l.trainNumber));
+    const visitedStations = new Set(state.legs.map((l) => l.fromCode));
 
     // We've reached the destination -> record a route.
     if (state.station === toCode && state.legs.length > 0) {
       routes.push(buildRoute(state, from, to, priority, arriveBy));
+      if (routes.length >= MAX_ROUTES) break;
       continue;
     }
     if (state.legs.length > maxChanges) continue; // transfers = legs - 1
@@ -311,6 +327,7 @@ function findRoutes(fromCode, toCode, travelDate, options = {}) {
     for (const { trainNumber, stopIndex } of departuresHere) {
       if (usedTrains.has(trainNumber)) continue;
       const train = trainByNumber.get(trainNumber);
+      if (!train) continue;
 
       const isFirstLeg = state.legs.length === 0;
       const earliest =
@@ -340,7 +357,12 @@ function findRoutes(fromCode, toCode, travelDate, options = {}) {
         const bSt = stationByCode.get(stops[j].code);
         if (aSt && bSt && aSt.city === bSt.city && aSt.code !== bSt.code) continue;
 
+        // Avoid cycles (revisiting a station already passed through).
+        if (!isFirstLeg && visitedStations.has(stops[j].code)) continue;
+
         const leg = makeLeg(train, stopIndex, j, boardTime);
+        if (!leg) continue;
+
         queue.push({
           station: leg.toCode,
           time: leg.arrive,

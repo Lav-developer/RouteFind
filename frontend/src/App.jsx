@@ -131,7 +131,7 @@ function SafetyBadge({ score }) {
   const tone = safetyTone(score);
   return (
     <span className={`safety-badge ${tone}`} title="Transfer safety score">
-      🛡️ {score}
+      🛡️ {score == null ? "—" : score}
       <small>/100</small>
     </span>
   );
@@ -186,8 +186,13 @@ function ConnectionBox({ connection }) {
 }
 
 function RouteCard({ route, best, onViewJourney }) {
-  const isDirect = route.routeType === "direct";
+  if (!route || !Array.isArray(route.legs) || route.legs.length === 0) {
+    return null;
+  }
+  const legs = route.legs;
+  const isDirect = route.routeType === "direct" || legs.length === 1;
   const days = route.arrivalDayOffset > 0 ? ` +${route.arrivalDayOffset}d` : "";
+  const why = Array.isArray(route.why) ? route.why : [];
 
   return (
     <article className={`route-card ${best ? "best" : ""}`}>
@@ -199,9 +204,9 @@ function RouteCard({ route, best, onViewJourney }) {
             {isDirect ? "DIRECT" : `${route.changes} CHANGE${route.changes > 1 ? "S" : ""}`}
           </span>
           <h3>
-            {route.legs.map((l) => l.trainNumber).join(" → ")}
+            {legs.map((l) => l.trainNumber).join(" → ")}
           </h3>
-          <span className="train-names">{route.legs.map((l) => l.trainName).join(" → ")}</span>
+          <span className="train-names">{legs.map((l) => l.trainName).join(" → ")}</span>
         </div>
         <div className="route-stats">
           <SafetyBadge score={route.safetyScore} />
@@ -226,14 +231,14 @@ function RouteCard({ route, best, onViewJourney }) {
           </div>
         </div>
 
-        {route.legs.map((leg, i) => (
+        {legs.map((leg, i) => (
           <div key={`${leg.trainNumber}-${i}`}>
             <div className="timeline-line">
               <span>🚆 {leg.trainNumber} · {leg.trainName}</span>
-              <em>{leg.distanceKm} km</em>
+              <em>{leg.distanceKm != null ? `${leg.distanceKm} km` : ""}</em>
             </div>
 
-            {i < route.legs.length - 1 && (
+            {i < legs.length - 1 && (
               <>
                 <div className="timeline-item">
                   <div className="timeline-dot transfer" />
@@ -243,7 +248,7 @@ function RouteCard({ route, best, onViewJourney }) {
                     <small>{leg.toName}</small>
                   </div>
                 </div>
-                <ConnectionBox connection={route.connections[i]} />
+                {route.connections?.[i] && <ConnectionBox connection={route.connections[i]} />}
               </>
             )}
           </div>
@@ -259,19 +264,21 @@ function RouteCard({ route, best, onViewJourney }) {
         </div>
       </div>
 
-      <div className="route-why">
-        <div className="why-heading">💡 Why this route</div>
-        <ul>
-          {route.why.map((w, i) => (
-            <li key={i}>{w}</li>
-          ))}
-        </ul>
-      </div>
+      {why.length > 0 && (
+        <div className="route-why">
+          <div className="why-heading">💡 Why this route</div>
+          <ul>
+            {why.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <footer className="route-card-footer">
         <span>🔄 {route.changes} change{route.changes !== 1 ? "s" : ""}</span>
         {route.waitingMinutes > 0 && <span>⏳ {fmtDuration(route.waitingMinutes)} waiting</span>}
-        <span>📏 {route.legs.reduce((s, l) => s + l.distanceKm, 0)} km</span>
+        <span>📏 {legs.reduce((s, l) => s + (l.distanceKm || 0), 0)} km</span>
         <button className="view-button" type="button" onClick={() => onViewJourney(route)}>
           View full journey
         </button>
@@ -434,7 +441,7 @@ export default function App() {
         to: toCode,
         date: travelDate,
         priority: usePriority,
-        maxChanges: 3,
+        maxChanges: 2,
       });
       const res = await fetch(`${API_URL}/api/routes?${q.toString()}`);
       const data = await res.json();
@@ -672,9 +679,9 @@ export default function App() {
                 <div>
                   <p className="results-eyebrow">ROUTE RESULTS</p>
                   <h2>
-                    {result.from.name}
+                    {result.from?.name || fromStation?.station_name}
                     <span> → </span>
-                    {result.to.name}
+                    {result.to?.name || toStation?.station_name}
                   </h2>
                   <p className="results-meta">
                     {result.day}, {result.date} · {result.count} route{result.count !== 1 ? "s" : ""}

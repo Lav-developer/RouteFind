@@ -143,7 +143,7 @@ app.get("/api/routes", (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid date format (YYYY-MM-DD)" });
     }
 
-    const max = maxChanges != null ? Math.max(0, Math.min(3, parseInt(maxChanges, 10) || 0)) : undefined;
+    const max = maxChanges != null ? Math.max(0, Math.min(2, parseInt(maxChanges, 10) || 0)) : undefined;
 
     const result = buildResult(fromStation.code, toStation.code, date, {
       priority: priority || "fastest",
